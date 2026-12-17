@@ -1,0 +1,4 @@
+azure-functions>=1.21,<2
+requests>=2.32,<3
+PyJWT[crypto]>=2.9,<3
+databricks-sdk>=0.38,<1
