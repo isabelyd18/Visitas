@@ -783,10 +783,43 @@
         el.innerHTML=`<span>${esc(s.name)}<small>Acesso compartilhado</small></span><button type="button" id="logoutBtn">Sair</button>`;
         document.getElementById('logoutBtn').onclick=async()=>{await sb.auth.signOut();location.reload()};
       }
-      async function activateUser(user){
-        currentUser=user;
-        const name=user.user_metadata?.full_name||user.email?.split('@')[0]||'Usuário';
-        ALL_ROWS=[];applyAccess({name,role:'manager',email:user.email});
+      async function activateUser(user) {
+    currentUser = user;
+
+    const name =
+        user.user_metadata?.full_name ||
+        user.email?.split('@')[0] ||
+        'Usuário';
+
+    const { data: perfilData, error: perfilError } = await sb
+        .from('perfis_usuarios')
+        .select('perfil, nome')
+        .eq('usuario_id', user.id)
+        .single();
+
+    if (perfilError || !perfilData) {
+        console.error('Erro ao consultar perfil:', perfilError);
+        toast('Seu usuário ainda não possui um perfil autorizado.');
+        await sb.auth.signOut();
+        return;
+    }
+
+    const perfil = perfilData.perfil;
+
+    if (!['user', 'manager', 'admin'].includes(perfil)) {
+        toast('Perfil de acesso inválido.');
+        await sb.auth.signOut();
+        return;
+    }
+
+    ALL_ROWS = [];
+
+    applyAccess({
+        name: perfilData.nome || name,
+        role: perfil,
+        email: user.email,
+        go: perfilData.nome || name
+    });
         try{await refreshShared()}catch(e){reportError(e)}
         if(window.sharedTimer)clearInterval(window.sharedTimer);
         window.sharedTimer=setInterval(()=>refreshShared().catch(reportError),15000);
