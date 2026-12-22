@@ -6,6 +6,7 @@
   <title>
     Ciclo em Campo | Visitas e Gestão
   </title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js">
     </script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js">
@@ -473,18 +474,26 @@
   </dialog>
   <div id="toast" role="status" aria-live="polite"></div>
     <script>
-      /* ===== Camada de dados: troque load/save por chamadas ao Supabase quando hospedar ===== */
-      const KEY="cielo_cronograma_v1";
-      const DB={
-      load(){try{return JSON.parse(localStorage.getItem(KEY)||"null")}catch(e){return null}},
-      save(rows){try{localStorage.setItem(KEY,JSON.stringify(rows));localStorage.setItem(KEY+"_ts",new Date().toLocaleString("pt-BR"))}catch(e){}}
-      };
-      /* ======================================================================================== */
+      // CONFIGURAÇÃO: cole somente a Publishable Key do projeto, nunca secret/service_role.
+      const SUPABASE_URL="https://sfwkuxhanznmohpxfdxb.supabase.co";
+      const SUPABASE_PUBLISHABLE_KEY="sb_publishable_iJ0zFqlHvileCpA8hsR8PQ_XbsSdO3O";
+      const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+      let currentUser=null;
+      const DB={load(){return []},save(){}};
+      const sqlTime=(day,time)=>day&&time?`${day}T${time}:00-03:00`:null;
+      const clock=v=>v?new Date(v).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}):'';
+      const fromDb=r=>({id:String(r.id),owner:r.usuario_id,go:r.go||'',data:r.data_inicio||'',dataFim:r.data_fim||r.data_inicio||'',tipo:r.tipo||'',sexe:r.status_execucao||'',hi:clock(r.horario_inicio),hf:clock(r.horario_fim),local:r.local||'',lider:r.lider||'',agenda:r.agenda||'',mod:r.modalidade||'',obs:r.observacoes||'',sdia:''});
+      const toDb=r=>({go:r.go,data_inicio:r.data,data_fim:r.dataFim,tipo:r.tipo,status_execucao:r.sexe,horario_inicio:sqlTime(r.data,r.hi),horario_fim:sqlTime(r.dataFim,r.hf),local:r.local,lider:r.lider,agenda:r.agenda,modalidade:r.mod,observacoes:r.obs});
+      async function refreshShared(){
+        const {data,error}=await sb.from('tb_canais_agenda').select('*').order('data_inicio',{ascending:true}).limit(1000);
+        if(error)throw error;
+        ALL_ROWS=(data||[]).map(fromDb);rows=[...ALL_ROWS];fillLists();renderAll();renderCalendarFixed();
+        $("cnt").textContent=rows.length+' registros · Sincronizado: '+new Date().toLocaleTimeString('pt-BR');
+      }
+      function reportError(e){console.error(e);toast('Erro no Supabase: '+(e?.message||'verifique conexão/permissões'));}
       const GOS=["Natália","Guaraci","Pablo","Nayara","Bruno","Cecílio","Shyslaine",],$=id=>document.getElementById(id);
       const TIPOS=["Visita","Ciclo de Gestão","Ciclo + Visita","Outros"],MODS=["Presencial","Online"],STS=["Planejado","Cancelado"];
-      const demo=[["Natália","2026-11-04","Ciclo de Gestão","Planejado","10:00","17:00","Microsoft Teams","Online"],["Guaraci","2026-11-05","Visita","Planejado","14:00","17:00","Escritório Cielo","Presencial"],["Pablo","2026-11-06","Visita","Cancelado","11:00","12:00","Regional","Presencial"],["Isabely","2026-11-03","Visita","Executado","09:00","11:00","Escritório Cielo","Presencial"],["Marcos","2026-11-02","Ciclo de Gestão","Executado","14:00","16:00","Microsoft Teams","Online"],["Natália","2026-10-29","Visita","Executado","10:00","12:00","Regional","Presencial"],["Guaraci","2026-11-12","Ciclo de Gestão","Planejado","10:00","12:00","Microsoft Teams","Online"],["Pablo","2026-11-13","Visita","Planejado","09:00","11:00","Regional","Presencial"],["Isabely","2026-11-17","Visita","Planejado","13:00","17:00","Escritório Cielo","Presencial"],["Marcos","2026-11-18","Ciclo de Gestão","Planejado","15:00","16:30","Microsoft Teams","Online"],["Natália","2026-11-20","Visita","Planejado","08:30","10:30","Regional","Presencial"],["Pablo","2026-11-24","Visita","Planejado","14:00","16:00","Regional","Presencial"]];
-      let rows=DB.load()||demo.map((d,i)=>({id:"d"+i,demo:1,go:d[0],data:d[1],tipo:d[2],sexe:d[3],hi:d[4],hf:d[5],local:d[6],lider:"Líder demonstrativo",agenda:["AQC","TMJ","QBR"][i%3],mod:d[7],sdia:"Dia útil",obs:""}));
-      rows=rows.map(r=>({...r,dataFim:r.dataFim||r.data,hf:r.hf||r.hi,sexe:r.sexe==="Cancelado"?"Cancelado":"Planejado"}));
+      let rows=[];
       let editId=null,sortK="data",sortD=1;
       const fmt=d=>d?d.split("-").reverse().join("/"):"";
       const wd=d=>d?new Date(d+"T12:00").toLocaleDateString("pt-BR",{weekday:"long"}):"";
@@ -497,7 +506,7 @@
       const badge=s=>`<span class="badge ${esc(s)}">${esc(s)}</span>`;
       function toast(m){const t=$("toast");t.textContent=m;t.classList.add("on");clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove("on"),2200)}
       function fillLists(){[["agenda","agendas"]].forEach(([k,id])=>{$(id).innerHTML=[...new Set(rows.map(r=>(r[k]||"").trim()).filter(Boolean))].sort().map(v=>`<option value="${esc(v)}">`).join("")})}
-      function persist(){fillLists();DB.save(rows);$("cnt").textContent=rows.length+" registros · Último salvamento: "+(localStorage.getItem(KEY+"_ts")||"—")}
+      function persist(){fillLists();$("cnt").textContent=rows.length+" registros carregados"}
       function opts(el,list,ph){el.innerHTML=(ph!==undefined?`<option value="">${ph}</option>`:"")+list.map(x=>`<option>${x}</option>`).join("")}
       ["go","fgo","dgo"].forEach(id=>opts($(id),GOS,id=="go"?"Selecione":"Todos os GOs"));
       opts($("fmod"),MODS,"Modalidade");opts($("dmod"),MODS,"Todas as modalidades");opts($("ftipo"),TIPOS,"Tipo");opts($("dtipo"),TIPOS,"Todos os tipos");opts($("fst"),STS,"Status");opts($("dst"),STS,"Status de execução");
@@ -516,20 +525,25 @@
       $("bNew").onclick=()=>openForm();
       $("cancel").onclick=()=>$("formCard").classList.add("hid");
       $("clear").onclick=()=>openForm();
-      function save(again){
-      let ok=true,first=null;["go","data","dataFim","hi","hf","lider","mod"].forEach(k=>{
-        const bad=!$(k).value.trim();$(k).classList.toggle("err",bad);if(bad){ok=false;first=first||$(k)}});
-      if(!ok){first.focus();return toast("Preencha os campos obrigatórios (*)")}
-      if($("dataFim").value<$("data").value){$("dataFim").classList.add("err");return toast("A data fim deve ser igual ou posterior à data início")}
-      if($("dataFim").value===$("data").value&&$("hf").value<=$("hi").value){$("hf").classList.add("err");return toast("O horário fim deve ser posterior ao horário início")}
-      const r={id:editId||"r"+Date.now()};F.forEach(k=>r[k]=$(k).value.trim());
-      definirStatusAutomatico(r);
-      if(editId)rows=rows.map(x=>x.id==editId?r:x);else rows.push(r);
-      persist();
-      renderAll();
-      renderCalendar();
-      toast("Registro salvo");
-      if(again)openForm();else $("formCard").classList.add("hid");
+      async function save(again){
+        if(!currentUser)return toast('Faça login antes de salvar');
+        let ok=true,first=null;["go","data","dataFim","hi","hf","lider","mod"].forEach(k=>{
+          const bad=!$(k).value.trim();$(k).classList.toggle("err",bad);if(bad){ok=false;first=first||$(k)}});
+        if(!ok){first.focus();return toast('Preencha os campos obrigatórios (*)')}
+        if($("dataFim").value<$("data").value)return toast('A data fim deve ser igual ou posterior à data início');
+        if($("dataFim").value===$("data").value&&$("hf").value<=$("hi").value)return toast('O horário fim deve ser posterior ao início');
+        const r={};F.forEach(k=>r[k]=$(k).value.trim());
+        const payload=toDb(r);
+        const btn=$("save");btn.disabled=true;$("saveNew").disabled=true;
+        try{
+          let result;
+          if(editId)result=await sb.from('tb_canais_agenda').update(payload).eq('id',editId).select('id');
+          else result=await sb.from('tb_canais_agenda').insert({...payload,usuario_id:currentUser.id}).select('id');
+          if(result.error)throw result.error;
+          if(!result.data?.length)throw new Error('Sem permissão para editar este registro');
+          await refreshShared();toast('Registro salvo no Supabase');
+          if(again)openForm();else $("formCard").classList.add('hid');
+        }catch(e){reportError(e)}finally{btn.disabled=false;$("saveNew").disabled=false}
       }
       $("save").onclick=()=>save(false);
       $("saveNew").onclick=()=>save(true);
@@ -580,12 +594,12 @@
       document.addEventListener("click",e=>{const b=e.target.closest("[data-a]");if(!b)return;const r=rows.find(x=>x.id==b.dataset.i);if(!r)return;
       if(b.dataset.a=="e"){document.querySelector('nav button[data-t="t1"]').click();openForm(r)}
       if(b.dataset.a=="v"){$("dbody").innerHTML=`<h2>${esc(r.go)} · ${esc(fmt(r.data))}</h2><dl>${[["Tipo",r.tipo],["Data início",fmt(r.data)],["Data fim",fmt(r.dataFim||r.data)],["Horário início",r.hi],["Horário fim",r.hf],["Local",r.local],["Líder",r.lider],["Agenda",r.agenda],["Modalidade",r.mod],["Status",r.sexe],["Observações",r.obs]].map(x=>`<dt>${x[0]}</dt><dd>${esc(x[1])||"-"}</dd>`).join("")}</dl>`;$("dlg").showModal()}
-      if(b.dataset.a=="c"){rows.push({...r,id:"r"+Date.now(),demo:0,sexe:"Planejado"});persist();renderAll();toast("Registro duplicado")}
-      if(b.dataset.a=="x"&&confirm("Excluir este registro?")){rows=rows.filter(x=>x.id!=r.id);persist();renderAll();toast("Registro excluído")}});
+      if(b.dataset.a=="c"){openForm({...r,id:null});editId=null;toast("Revise e salve a cópia") }
+      if(b.dataset.a=="x")toast("Exclusão bloqueada até configurar política DELETE no Supabase")});
       $("dclose").onclick=()=>$("dlg").close();
       $("dlg").onclick=e=>{const b=e.currentTarget.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)e.currentTarget.close()};
       $("all").onchange=e=>document.querySelectorAll(".ck").forEach(c=>c.checked=e.target.checked);
-      $("delSel").onclick=()=>{const ids=[...document.querySelectorAll(".ck:checked")].map(c=>c.value);if(!ids.length)return toast("Selecione registros na tabela");if(confirm("Excluir "+ids.length+" registro(s)?")){rows=rows.filter(r=>!ids.includes(r.id));persist();renderAll()}};
+      $("delSel").onclick=()=>toast("Exclusão em lote indisponível no Supabase");
       document.querySelectorAll("th.so").forEach(th=>{th.onclick=()=>{sortD=sortK==th.dataset.s?-sortD:1;sortK=th.dataset.s;renderTable()};th.onkeydown=e=>{if(e.key=="Enter"||e.key==" "){e.preventDefault();th.click()}}});
       ["fgo","fd1","fd2","floc","fli","fmod","ftipo","fst","q"].forEach(id=>$(id).oninput=renderTable);
       $("rf").onclick=()=>{["fgo","fd1","fd2","floc","fli","fmod","ftipo","fst","q"].forEach(id=>$(id).value="");renderTable()};
@@ -630,16 +644,10 @@
       function dl(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click()}
       function exportXlsx(list,name){if(!window.XLSX)return toast("Biblioteca Excel indisponível");const ws=XLSX.utils.json_to_sheet(list.map(r=>Object.fromEntries(COLS.map(c=>[c[0],(c[1]==="data"||c[1]==="dataFim")?fmt(r[c[1]]):r[c[1]]]))));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Registros");try{XLSX.writeFile(wb,name)}catch(e){toast("Download indisponível aqui. Use o arquivo hospedado.")}}
       $("bExp").onclick=()=>exportXlsx(rows,"cronograma.xlsx");$("dExp").onclick=()=>exportXlsx(cur,"cronograma_filtrado.xlsx");
-      $("bImp").onclick=()=>$("fx").click();
-      const isoDate=v=>{if(v instanceof Date)return v.toISOString().slice(0,10);v=String(v||"").trim();const m=v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);return m?`${m[3]}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}`:v.slice(0,10)};
-      $("fx").onchange=e=>{const f=e.target.files[0];if(!f||!window.XLSX)return;const rd=new FileReader();rd.onload=()=>{try{const wb=XLSX.read(rd.result,{type:"array",cellDates:true}),js=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:""});
-      const add=js.map((j,i)=>{const r={id:"x"+Date.now()+i};COLS.forEach(c=>r[c[1]]=j[c[0]]??"");r.data=isoDate(r.data);r.dataFim=isoDate(r.dataFim)||r.data;r.hf=r.hf||r.hi;r.sexe=r.sexe==="Cancelado"?"Cancelado":"Planejado";return r}).filter(r=>r.go&&r.data);
-      rows=rows.concat(add);persist();renderAll();toast(add.length+" registros importados")}catch(err){toast("Não foi possível ler o arquivo")}};rd.readAsArrayBuffer(f);e.target.value=""};
-      $("bBak").onclick=()=>dl(new Blob([JSON.stringify(rows)],{type:"application/json"}),"backup_cronograma.json");
-      $("bRes").onclick=()=>$("fj").click();
-      $("fj").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const a=JSON.parse(t);if(!Array.isArray(a))throw 0;if(confirm("Substituir os dados atuais pelo backup?")){rows=a;persist();renderAll();toast("Backup restaurado")}}catch(x){toast("Arquivo de backup inválido")}});e.target.value=""};
-      $("bDemo").onclick=()=>{if(confirm("Remover os registros de demonstração?")){rows=rows.filter(r=>!r.demo);persist();renderAll()}};
-
+      $("bImp").onclick=()=>toast('Importação desativada: use o cadastro para gravar na base compartilhada');
+      $("bBak").onclick=()=>dl(new Blob([JSON.stringify(rows)],{type:'application/json'}),'backup_cronograma.json');
+      $("bRes").onclick=()=>toast('Restauração em lote desativada para proteger a base compartilhada');
+      $("bDemo").onclick=()=>toast('Não há registros demonstrativos no banco');
 
       function renderQuick(){
       const now=new Date(today+"T12:00"), dif=r=>(new Date(r.data+"T12:00")-now)/86400000;
@@ -737,15 +745,7 @@
       </script>
 
       <script>
-      /* ===== Controle de acesso demonstrativo no navegador =====
-      Para produção, substitua por Microsoft Entra ID + backend/Dataverse. */
-      const AUTH_USERS=[
-      {email:'natalia.bueno@cielo.com.br',password:'123456',role:'user',name:'Natália',go:'Natália'},
-      {email:'bruno.lima@empresa.com',password:'123456',role:'user',name:'Bruno Lima',go:'Natália'},
-      {email:'lucas.bezerra@cielo.com.br',password:'lucas123',role:'manager',name:'Gestor Comercial'},
-      {email:'isabelyd@cielo.com.br',password:'12345',role:'manager',name:'Gestor Comercial'},
-      {email:'isabelyd@cielo.com.br',password:'54321',role:'user',name:'Isabely Duque',go:'Isabely'},
-      ];
+      /* Login real Supabase Auth. Perfis de gestor/admin exigem políticas próprias no servidor. */
       let ACTIVE_SESSION=null,ALL_ROWS=[];
       function applyAccess(session){
       ACTIVE_SESSION=session;ALL_ROWS=ALL_ROWS.length?ALL_ROWS:[...rows];
@@ -778,9 +778,31 @@
       }
       addSessionBadge(session);renderAll();renderCalendarFixed();
       }
-      function addSessionBadge(s){let el=document.getElementById('sessionBadge');if(!el){el=document.createElement('div');el.id='sessionBadge';el.className='session-badge';document.querySelector('header').appendChild(el)}el.innerHTML=`<span>${s.name}<small>${s.role==='manager'?'Gestor':'Usuário'}</small></span><button type="button" id="logoutBtn">Sair</button>`;document.getElementById('logoutBtn').onclick=()=>{sessionStorage.removeItem('cielo_session');location.reload()}}
-      document.getElementById('loginForm').addEventListener('submit',e=>{e.preventDefault();const email=document.getElementById('loginEmail').value.trim().toLowerCase(),pass=document.getElementById('loginPass').value,u=AUTH_USERS.find(x=>x.email===email&&x.password===pass);if(!u){document.getElementById('loginMsg').textContent='E-mail ou senha inválidos.';return}sessionStorage.setItem('cielo_session',JSON.stringify(u));applyAccess(u)});
-      window.addEventListener('DOMContentLoaded',()=>{ALL_ROWS=[...rows];const saved=sessionStorage.getItem('cielo_session');if(saved)applyAccess(JSON.parse(saved))});
+      function addSessionBadge(s){
+        let el=document.getElementById('sessionBadge');if(!el){el=document.createElement('div');el.id='sessionBadge';el.className='session-badge';document.querySelector('header').appendChild(el)}
+        el.innerHTML=`<span>${esc(s.name)}<small>Acesso compartilhado</small></span><button type="button" id="logoutBtn">Sair</button>`;
+        document.getElementById('logoutBtn').onclick=async()=>{await sb.auth.signOut();location.reload()};
+      }
+      async function activateUser(user){
+        currentUser=user;
+        const name=user.user_metadata?.full_name||user.email?.split('@')[0]||'Usuário';
+        ALL_ROWS=[];applyAccess({name,role:'manager',email:user.email});
+        try{await refreshShared()}catch(e){reportError(e)}
+        if(window.sharedTimer)clearInterval(window.sharedTimer);
+        window.sharedTimer=setInterval(()=>refreshShared().catch(reportError),15000);
+      }
+      document.getElementById('loginForm').addEventListener('submit',async e=>{
+        e.preventDefault();const email=document.getElementById('loginEmail').value.trim(),password=document.getElementById('loginPass').value;
+        const msg=document.getElementById('loginMsg');msg.textContent='Entrando...';
+        if(SUPABASE_PUBLISHABLE_KEY.startsWith('COLE_AQUI')){msg.textContent='Configure a Publishable Key no HTML antes de entrar.';return}
+        const {data,error}=await sb.auth.signInWithPassword({email,password});
+        if(error){msg.textContent='Não foi possível entrar: '+error.message;return}
+        msg.textContent='';await activateUser(data.user);
+      });
+      window.addEventListener('DOMContentLoaded',async()=>{
+        if(SUPABASE_PUBLISHABLE_KEY.startsWith('COLE_AQUI'))return;
+        const {data,error}=await sb.auth.getUser();if(!error&&data.user)await activateUser(data.user);
+      });
     </script>
   </body>
 </html>
