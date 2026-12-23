@@ -146,10 +146,6 @@
             <option>Cecílio</option>
           </select>
         </div>
-          <div><label>CD_LOGN_GO</label><input id="cdLognGo" readonly placeholder="Preenchimento automático"></div>
-          <div><label>Regional ou Estadual *</label><select id="nivelEstrutura"><option value="">Selecione</option><option value="regional">Regional</option><option value="estadual">Estadual</option></select></div>
-          <div><label>NM_GERENCIA</label><select id="nmGerencia"><option value="">Selecione a gerência</option></select></div>
-          <div><label>NM_CELULA</label><select id="nmCelula"><option value="">Selecione a célula</option></select></div>
           <div>
             <label>Data início *</label><input type="date" id="data"></div><div><label>Data fim *</label><input type="date" id="dataFim">
           </div>
@@ -171,7 +167,7 @@
           <label>Status de execução *</label>
           <select id="sexe">
             <option>Planejado</option>
-            <option>Cancelado</option>
+            <option>Cancelado</option><option>Executado</option>
           </select>
         </div>
       </div>
@@ -186,10 +182,12 @@
             <label>Localidade</label>
             <input id="local" type="text" autocomplete="off" placeholder="Digite a localidade">
           </div>
+          <div><label>Regional ou Estadual *</label><select id="nivelEstrutura"><option value="">Selecione</option><option value="regional">Regional</option><option value="estadual">Estadual</option></select></div>
+          <input type="hidden" id="nmGerencia"><input type="hidden" id="nmCelula">
             <div>
               <label>Liderado / usuário *</label>
               <select id="lider"><option value="">Selecione GO e estrutura</option></select>
-              <small class="field-help">Nomes filtrados pelo GO e pela gerência regional ou célula estadual selecionada.</small>
+              <small class="field-help">A lista mostra somente gerências regionais ou células estaduais do GO selecionado.</small>
             </div>
           <div class="s2">
             <label>Prática avaliada</label>
@@ -472,13 +470,13 @@
       const sqlTime=(day,time)=>day&&time?`${day}T${time}:00-03:00`:null;
       const clock=v=>v?new Date(v).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}):'';
       const fromDb=r=>({id:String(r.id),owner:r.usuario_id,go:r.go||'',data:r.data_inicio||'',dataFim:r.data_fim||r.data_inicio||'',tipo:r.tipo||'',sexe:r.status_execucao||'',hi:clock(r.horario_inicio),hf:clock(r.horario_fim),local:r.local||'',lider:r.lider||'',agenda:r.agenda||'',mod:r.modalidade||'',obs:r.observacoes||'',nivelEstrutura:r.nivel_estrutura||'',nmGerencia:r.nm_gerencia||'',nmCelula:r.nm_celula||'',cdLognGo:r.cd_logn_go||'',valorPassagem:r.valor_passagem??'',valorHospedagem:r.valor_hospedagem??'',sdia:''});
-      const toDb=r=>({go:r.go,data_inicio:r.data,data_fim:r.dataFim,tipo:r.tipo,status_execucao:r.sexe,horario_inicio:sqlTime(r.data,r.hi),horario_fim:sqlTime(r.dataFim,r.hf),local:r.local,lider:r.lider,agenda:r.agenda,modalidade:r.mod,observacoes:r.obs,nivel_estrutura:r.nivelEstrutura,nm_gerencia:r.nmGerencia||null,nm_celula:r.nmCelula||null,cd_logn_go:r.cdLognGo||null,valor_passagem:r.valorPassagem===''?null:Number(r.valorPassagem),valor_hospedagem:r.valorHospedagem===''?null:Number(r.valorHospedagem)});
+      const toDb=r=>({go:r.go,data_inicio:r.data,data_fim:r.dataFim,tipo:r.tipo,status_execucao:statusEfetivo(r.sexe,r.dataFim||r.data),horario_inicio:sqlTime(r.data,r.hi),horario_fim:sqlTime(r.dataFim,r.hf),local:r.local,lider:r.lider,agenda:r.agenda,modalidade:r.mod,observacoes:r.obs,nivel_estrutura:r.nivelEstrutura,nm_gerencia:r.nmGerencia||null,nm_celula:r.nmCelula||null,valor_passagem:r.valorPassagem===''?null:Number(r.valorPassagem),valor_hospedagem:r.valorHospedagem===''?null:Number(r.valorHospedagem)});
       async function refreshShared(){
         if(!currentUser||!ACTIVE_SESSION)return;
         let q=sb.from('tb_canais_agenda').select('*').order('data_inicio',{ascending:true}).limit(1000);
         if(ACTIVE_SESSION.role==='user')q=q.eq('usuario_id',currentUser.id);
         const {data,error}=await q;if(error)throw error;
-        ALL_ROWS=(data||[]).map(fromDb);
+        ALL_ROWS=(data||[]).map(fromDb).map(definirStatusAutomatico);
         rows=ACTIVE_SESSION.role==='user'?ALL_ROWS.filter(r=>r.owner===currentUser.id):[...ALL_ROWS];
         fillLists();renderAll();renderCalendarFixed();
         $('cnt').textContent=rows.length+' registros · Sincronizado: '+new Date().toLocaleTimeString('pt-BR');
@@ -495,8 +493,19 @@
       const today=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
 
       /* Status mantido manualmente: somente Planejado ou Cancelado. */
-      function definirStatusAutomatico(registro){return registro}
-      function atualizarStatusAutomaticos(){}
+      function statusEfetivo(status,dataFim){
+        const agora=new Date();
+        const partes=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(agora);
+        const campo=t=>partes.find(p=>p.type===t)?.value||'';
+        const hojeSP=campo('year')+'-'+campo('month')+'-'+campo('day');
+        return status==='Planejado' && dataFim && dataFim<hojeSP ? 'Executado' : status;
+      }
+      function definirStatusAutomatico(registro){
+        registro.sexe=statusEfetivo(registro.sexe,registro.dataFim||registro.data);
+        return registro;
+      }
+      function atualizarStatusAutomaticos(){rows.forEach(definirStatusAutomatico);}
+
       const badge=s=>`<span class="badge ${esc(s)}">${esc(s)}</span>`;
       function toast(m){const t=$("toast");t.textContent=m;t.classList.add("on");clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove("on"),2200)}
       function fillLists(){[["agenda","agendas"]].forEach(([k,id])=>{$(id).innerHTML=[...new Set(rows.map(r=>(r[k]||"").trim()).filter(Boolean))].sort().map(v=>`<option value="${esc(v)}">`).join("")})}
@@ -510,7 +519,7 @@
       $("theme").onclick=()=>{const r=document.documentElement,dark=r.dataset.theme?r.dataset.theme=="dark":matchMedia("(prefers-color-scheme:dark)").matches,t=dark?"light":"dark";r.dataset.theme=t;try{localStorage.setItem("cielo_theme",t)}catch(e){}};
 
       /* Formulário */
-      const F=["go","cdLognGo","nivelEstrutura","nmGerencia","nmCelula","data","dataFim","tipo","sexe","hi","hf","local","lider","agenda","mod","obs","valorPassagem","valorHospedagem"];
+      const F=["go","nivelEstrutura","nmGerencia","nmCelula","data","dataFim","tipo","sexe","hi","hf","local","lider","agenda","mod","obs","valorPassagem","valorHospedagem"];
       function openForm(r){if(r&&!canEdit(r))return toast('Sem permissão para editar');editId=r?r.id:null;$("fTitle").textContent=r?"Editar registro":"Novo registro";F.forEach(k=>{$(k).classList.remove("err");$(k).value=r?r[k]||"":(k==="data"||k==="dataFim"?today:k==="tipo"?"Visita":k==="sexe"?"Planejado":"")});
       configureAccessFields(r);$("dia").value=wd($("data").value);$("oc").textContent=$("obs").value.length+"/500";$("formCard").classList.remove("hid");$("formCard").scrollIntoView({behavior:"smooth"});$("go").focus({preventScroll:true})}
       F.forEach(k=>$(k).addEventListener("input",()=>$(k).classList.remove("err")));
@@ -524,8 +533,8 @@
         let ok=true,first=null;["go","data","dataFim","hi","hf","lider","mod","nivelEstrutura"].forEach(k=>{
           const bad=!$(k).value.trim();$(k).classList.toggle("err",bad);if(bad){ok=false;first=first||$(k)}});
         if(!ok){first.focus();return toast('Preencha os campos obrigatórios (*)')}
-        if($('nivelEstrutura').value==='regional'&&!$('nmGerencia').value)return toast('Selecione a gerência regional');
-        if($('nivelEstrutura').value==='estadual'&&!$('nmCelula').value)return toast('Selecione a célula estadual');
+        
+        
         for(const id of ['valorPassagem','valorHospedagem']){
           const v=$(id).value;
           if(v!==''&&(!Number.isFinite(Number(v))||Number(v)<0||Number(v)>999999999))return toast('Informe um valor válido para as despesas');
@@ -592,16 +601,30 @@
         .sort((a,b)=>(a[sortK]>b[sortK]?1:-1)*sortD);
       document.querySelectorAll("th.so").forEach(th=>{const on=th.dataset.s==sortK;th.dataset.d=on?(sortD>0?"▲":"▼"):"↕";th.setAttribute("aria-sort",on?(sortD>0?"ascending":"descending"):"none")});
       $("all").checked=false;$("rc").textContent="("+list.length+(list.length!=rows.length?" de "+rows.length:"")+")";
-      $("tb").innerHTML=list.map(r=>`<tr class="${r.sexe=="Planejado"?"pl":""}"><td><input type="checkbox" class="ck" value="${esc(r.id)}" aria-label="Selecionar registro"></td><td>${esc(r.go)}</td><td>${esc(fmt(r.data))}</td><td>${esc(fmt(r.dataFim||r.data))}</td><td>${wd(r.data)}</td><td>${esc(r.tipo)}</td><td>${esc(r.hi)||"—"}</td><td>${esc(r.hf)||"—"}</td><td>${esc(r.local)}</td><td>${esc(r.lider)}</td><td>${esc(r.agenda)||"-"}</td><td>${esc(r.nivelEstrutura)}</td><td>${esc(r.nmGerencia)}</td><td>${esc(r.nmCelula)}</td><td>${reais(r.valorPassagem)}</td><td>${reais(r.valorHospedagem)}</td><td>${esc(r.mod)}</td><td>${badge(r.sexe)}</td><td><button class="b sm" data-a="v" data-i="${esc(r.id)}">Ver</button> ${canEdit(r)?`<button class="b sm" data-a="e" data-i="${esc(r.id)}">Editar</button>`:""} <button class="b sm" data-a="c" data-i="${esc(r.id)}">Duplicar</button> </td></tr>`).join("")||`<tr><td colspan="19" class="empty">Nenhum registro encontrado.<br>Ajuste os filtros ou clique em <b>Novo registro</b> para começar.</td></tr>`}
+      $("tb").innerHTML=list.map(r=>`<tr class="${r.sexe=="Planejado"?"pl":""}"><td><input type="checkbox" class="ck" value="${esc(r.id)}" aria-label="Selecionar registro"></td><td>${esc(r.go)}</td><td>${esc(fmt(r.data))}</td><td>${esc(fmt(r.dataFim||r.data))}</td><td>${wd(r.data)}</td><td>${esc(r.tipo)}</td><td>${esc(r.hi)||"—"}</td><td>${esc(r.hf)||"—"}</td><td>${esc(r.local)}</td><td>${esc(r.lider)}</td><td>${esc(r.agenda)||"-"}</td><td>${esc(r.nivelEstrutura)}</td><td>${esc(r.nmGerencia)}</td><td>${esc(r.nmCelula)}</td><td>${reais(r.valorPassagem)}</td><td>${reais(r.valorHospedagem)}</td><td>${esc(r.mod)}</td><td>${badge(r.sexe)}</td><td><button class="b sm" data-a="v" data-i="${esc(r.id)}">Ver</button> ${canEdit(r)?`<button class="b sm" data-a="e" data-i="${esc(r.id)}">Editar</button>`:""}${canEdit(r)?`<button class="b sm d" data-a="x" data-i="${esc(r.id)}">Excluir</button>`:""} <button class="b sm" data-a="c" data-i="${esc(r.id)}">Duplicar</button> </td></tr>`).join("")||`<tr><td colspan="19" class="empty">Nenhum registro encontrado.<br>Ajuste os filtros ou clique em <b>Novo registro</b> para começar.</td></tr>`}
       document.addEventListener("click",e=>{const b=e.target.closest("[data-a]");if(!b)return;const r=rows.find(x=>x.id==b.dataset.i);if(!r)return;
       if(b.dataset.a=="e"){document.querySelector('nav button[data-t="t1"]').click();openForm(r)}
-      if(b.dataset.a=="v"){$("dbody").innerHTML=`<h2>${esc(r.go)} · ${esc(fmt(r.data))}</h2><dl>${[["Tipo",r.tipo],["Data início",fmt(r.data)],["Data fim",fmt(r.dataFim||r.data)],["Horário início",r.hi],["Horário fim",r.hf],["Local",r.local],["Líder",r.lider],["Agenda",r.agenda],["Modalidade",r.mod],["Status",r.sexe],["Observações",r.obs],["Nível",r.nivelEstrutura],["Gerência",r.nmGerencia],["Célula",r.nmCelula],["CD_LOGN_GO",r.cdLognGo],["Passagem",reais(r.valorPassagem)],["Hospedagem",reais(r.valorHospedagem)]].map(x=>`<dt>${x[0]}</dt><dd>${esc(x[1])||"-"}</dd>`).join("")}</dl>`;$("dlg").showModal()}
+      if(b.dataset.a=="v"){$("dbody").innerHTML=`<h2>${esc(r.go)} · ${esc(fmt(r.data))}</h2><dl>${[["Tipo",r.tipo],["Data início",fmt(r.data)],["Data fim",fmt(r.dataFim||r.data)],["Horário início",r.hi],["Horário fim",r.hf],["Local",r.local],["Líder",r.lider],["Agenda",r.agenda],["Modalidade",r.mod],["Status",r.sexe],["Observações",r.obs],["Nível",r.nivelEstrutura],["Gerência",r.nmGerencia],["Célula",r.nmCelula],["Passagem",reais(r.valorPassagem)],["Hospedagem",reais(r.valorHospedagem)]].map(x=>`<dt>${x[0]}</dt><dd>${esc(x[1])||"-"}</dd>`).join("")}</dl>`;$("dlg").showModal()}
       if(b.dataset.a=="c"){openForm({...r,id:null});editId=null;toast("Revise e salve a cópia") }
-      if(b.dataset.a=="x")toast("Exclusão bloqueada até configurar política DELETE no Supabase")});
+      if(b.dataset.a=="x")excluirAgendas([r.id])});
+      async function excluirAgendas(ids){
+        const permitidos=ids.map(id=>rows.find(r=>String(r.id)===String(id))).filter(Boolean);
+        if(!permitidos.length)return toast('Selecione um registro para excluir');
+        if(permitidos.some(r=>!canEdit(r)))return toast('Você só pode excluir suas agendas');
+        if(!window.confirm('Excluir permanentemente '+permitidos.length+' registro(s)? Esta ação não pode ser desfeita.'))return;
+        try{
+          for(const r of permitidos){
+            const {data,error}=await sb.from('tb_canais_agenda').delete().eq('id',r.id).select('id');
+            if(error)throw error;
+            if(!data?.length)throw new Error('Exclusão não autorizada pelo Supabase');
+          }
+          await refreshShared();toast('Registro(s) excluído(s)');
+        }catch(e){reportError(e)}
+      }
       $("dclose").onclick=()=>$("dlg").close();
       $("dlg").onclick=e=>{const b=e.currentTarget.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)e.currentTarget.close()};
       $("all").onchange=e=>document.querySelectorAll(".ck").forEach(c=>c.checked=e.target.checked);
-      $("delSel").onclick=()=>toast("Exclusão em lote indisponível no Supabase");
+      $("delSel").onclick=()=>excluirAgendas([...document.querySelectorAll('.ck:checked')].map(x=>x.value));
       document.querySelectorAll("th.so").forEach(th=>{th.onclick=()=>{sortD=sortK==th.dataset.s?-sortD:1;sortK=th.dataset.s;renderTable()};th.onkeydown=e=>{if(e.key=="Enter"||e.key==" "){e.preventDefault();th.click()}}});
       ["fgo","fd1","fd2","floc","fli","fmod","ftipo","fst","q"].forEach(id=>$(id).oninput=renderTable);
       $("rf").onclick=()=>{["fgo","fd1","fd2","floc","fli","fmod","ftipo","fst","q"].forEach(id=>$(id).value="");renderTable()};
@@ -693,45 +716,42 @@
         el.value=values.includes(old)?old:'';
       }
       function syncEstrutura(keep=false){
-        const go=$('go').value, nivel=$('nivelEstrutura').value;
+        const go=$('go').value,nivel=$('nivelEstrutura').value;
         const base=ESTRUTURA.filter(x=>x.go===go);
-        const oldGer=keep?$('nmGerencia').value:'',oldCel=keep?$('nmCelula').value:'',oldLider=keep?$('lider').value:'';
-        const login=base.find(x=>x.login)?.login||'';
-        $('cdLognGo').value=login;
-        const gerencias=unique(base.map(x=>x.gerencia));
-        setSelect('nmGerencia',gerencias,'Selecione a gerência',oldGer);
-        const chosenGer=$('nmGerencia').value;
-        const celulas=unique(base.filter(x=>!chosenGer||x.gerencia===chosenGer).map(x=>x.celula));
-        setSelect('nmCelula',celulas,'Selecione a célula',oldCel);
-        const chosenCel=$('nmCelula').value;
-        // Liderado/usuário representa a estrutura selecionada, sem inventar nomes não fornecidos.
-        const leaders=nivel==='regional' ? unique(base.filter(x=>x.gerencia===chosenGer).map(x=>x.go))
-          : nivel==='estadual' ? unique(base.filter(x=>x.celula===chosenCel && (!chosenGer||x.gerencia===chosenGer)).map(x=>x.go)) : [];
-        setSelect('lider',leaders,nivel?'Selecione o liderado / estrutura':'Selecione Regional ou Estadual',oldLider);
-        $('nmCelula').disabled=nivel!=='estadual';
+        const old=keep?$('lider').value:'';
+        const choices=unique(base.map(x=>nivel==='regional'?x.gerencia:nivel==='estadual'?x.celula:null));
+        setSelect('lider',choices,'Selecione '+(nivel==='regional'?'a gerência':nivel==='estadual'?'a célula':'Regional ou Estadual'),old);
+        syncSelectedStructure();
+      }
+      function syncSelectedStructure(){
+        const go=$('go').value,nivel=$('nivelEstrutura').value,chosen=$('lider').value;
+        const base=ESTRUTURA.filter(x=>x.go===go);
+        if(nivel==='regional'){
+          $('nmGerencia').value=chosen;
+          $('nmCelula').value='';
+        }else if(nivel==='estadual'){
+          $('nmCelula').value=chosen;
+          $('nmGerencia').value=base.find(x=>x.celula===chosen)?.gerencia||'';
+        }else{$('nmGerencia').value='';$('nmCelula').value='';}
       }
       function fillPeopleDirectory(goFilter,selectedName){
         syncEstrutura(true);
-        if(selectedName && [...$('lider').options].some(x=>x.value===selectedName))$('lider').value=selectedName;
       }
       function configureAccessFields(record){
         $('go').disabled=false;
-        $('nivelEstrutura').disabled=false;
-        const go=record?.go||$('go').value;
-        if(go)$('go').value=go;
+        if(record){
+          $('go').value=record.go||'';
+          $('nivelEstrutura').value=record.nivelEstrutura||'';
+        }
         syncEstrutura(false);
         if(record){
-          $('nmGerencia').value=record.nmGerencia||'';
-          syncEstrutura(true);
-          $('nmCelula').value=record.nmCelula||'';
-          syncEstrutura(true);
-          $('lider').value=record.lider||'';
+          $('lider').value=record.nivelEstrutura==='regional'?(record.nmGerencia||record.lider||''):(record.nmCelula||record.lider||'');
+          syncSelectedStructure();
         }
       }
       $('go').addEventListener('change',()=>syncEstrutura(false));
       $('nivelEstrutura').addEventListener('change',()=>syncEstrutura(false));
-      $('nmGerencia').addEventListener('change',()=>syncEstrutura(true));
-      $('nmCelula').addEventListener('change',()=>syncEstrutura(true));
+      $('lider').addEventListener('change',syncSelectedStructure);
       /* Calendário refeito: usa datas locais e mostra atividades mesmo quando não há filtro selecionado. */
       function safeLocalDate(iso){const [y,m,d]=iso.split('-').map(Number);return new Date(y,m-1,d,12,0,0)}
       function localISO(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
