@@ -185,7 +185,7 @@
           <div><label>Regional ou Estadual *</label><select id="nivelEstrutura"><option value="">Selecione</option><option value="regional">Regional</option><option value="estadual">Estadual</option></select></div>
           <input type="hidden" id="nmGerencia"><input type="hidden" id="nmCelula">
             <div>
-              <label>Liderado / usuário *</label>
+              <label>Gerência / Célula *</label>
               <select id="lider"><option value="">Selecione GO e estrutura</option></select>
               <small class="field-help">A lista mostra somente gerências regionais ou células estaduais do GO selecionado.</small>
             </div>
@@ -470,13 +470,19 @@
       const sqlTime=(day,time)=>day&&time?`${day}T${time}:00-03:00`:null;
       const clock=v=>v?new Date(v).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}):'';
       const fromDb=r=>({id:String(r.id),owner:r.usuario_id,go:r.go||'',data:r.data_inicio||'',dataFim:r.data_fim||r.data_inicio||'',tipo:r.tipo||'',sexe:r.status_execucao||'',hi:clock(r.horario_inicio),hf:clock(r.horario_fim),local:r.local||'',lider:r.lider||'',agenda:r.agenda||'',mod:r.modalidade||'',obs:r.observacoes||'',nivelEstrutura:r.nivel_estrutura||'',nmGerencia:r.nm_gerencia||'',nmCelula:r.nm_celula||'',cdLognGo:r.cd_logn_go||'',valorPassagem:r.valor_passagem??'',valorHospedagem:r.valor_hospedagem??'',sdia:''});
-      const toDb=r=>({go:r.go,data_inicio:r.data,data_fim:r.dataFim,tipo:r.tipo,status_execucao:statusEfetivo(r.sexe,r.dataFim||r.data),horario_inicio:sqlTime(r.data,r.hi),horario_fim:sqlTime(r.dataFim,r.hf),local:r.local,lider:r.lider,agenda:r.agenda,modalidade:r.mod,observacoes:r.obs,nivel_estrutura:r.nivelEstrutura,nm_gerencia:r.nmGerencia||null,nm_celula:r.nmCelula||null,valor_passagem:r.valorPassagem===''?null:Number(r.valorPassagem),valor_hospedagem:r.valorHospedagem===''?null:Number(r.valorHospedagem)});
+      const toDb=r=>({go:r.go,data_inicio:r.data,data_fim:r.dataFim,tipo:r.tipo,status_execucao:statusEfetivo(r.sexe,r.dataFim||r.data),horario_inicio:sqlTime(r.data,r.hi),horario_fim:sqlTime(r.dataFim,r.hf),local:r.local,lider:null,agenda:r.agenda,modalidade:r.mod,observacoes:r.obs,nivel_estrutura:r.nivelEstrutura,nm_gerencia:r.nmGerencia||null,nm_celula:r.nmCelula||null,valor_passagem:r.valorPassagem===''?null:Number(r.valorPassagem),valor_hospedagem:r.valorHospedagem===''?null:Number(r.valorHospedagem)});
       async function refreshShared(){
         if(!currentUser||!ACTIVE_SESSION)return;
         let q=sb.from('tb_canais_agenda').select('*').order('data_inicio',{ascending:true}).limit(1000);
         if(ACTIVE_SESSION.role==='user')q=q.eq('usuario_id',currentUser.id);
         const {data,error}=await q;if(error)throw error;
         ALL_ROWS=(data||[]).map(fromDb).map(definirStatusAutomatico);
+        // Persistir transições permitidas; a visualização já usa o status efetivo.
+        const vencidos=(data||[]).filter(r=>r.status_execucao==='Planejado' && statusEfetivo('Planejado',r.data_fim||r.data_inicio)==='Executado' && (r.usuario_id===currentUser.id || ACTIVE_SESSION.role==='admin'));
+        for(const r of vencidos){
+          const {error:statusError}=await sb.from('tb_canais_agenda').update({status_execucao:'Executado'}).eq('id',r.id).eq('status_execucao','Planejado');
+          if(statusError)console.warn('Status exibido como Executado; gravação pendente:',statusError.message);
+        }
         rows=ACTIVE_SESSION.role==='user'?ALL_ROWS.filter(r=>r.owner===currentUser.id):[...ALL_ROWS];
         fillLists();renderAll();renderCalendarFixed();
         $('cnt').textContent=rows.length+' registros · Sincronizado: '+new Date().toLocaleTimeString('pt-BR');
@@ -484,7 +490,7 @@
       function canEdit(r){return !!(r&&currentUser&&ACTIVE_SESSION&&(ACTIVE_SESSION.role==='admin'||r.owner===currentUser.id));}
       function reportError(e){console.error(e);toast('Erro no Supabase: '+(e?.message||'verifique conexão/permissões'));}
       const GOS=["BRUNO GUARACI DOS SANTOS MELO", "CECILIO CENTENARO CABREIRA", "JOYCE DE FATIMA FURLAN", "JULIANE IZABEL CORREA LIMA", "LAIS MARTINS SOARES FERREIRA", "LILIANA REIS SOUZA DE LIMA", "MARCO ANTONIO CARVALHO XAVIER JUNIOR", "NATALIA SENEDA CUNHA BUENO", "NAYARA ALENCAR MORICONI", "PABLO MAURICIO MEDEIROS DA SILVA", "SHISLAYNE SALVADOR DA S P LARANGEIRAS", "TAIS LUNA DE OLIVEIRA"], $=id=>document.getElementById(id);
-      const TIPOS=["Visita","Ciclo de Gestão","Ciclo + Visita","Outros"],MODS=["Presencial","Online"],STS=["Planejado","Cancelado"];
+      const TIPOS=["Visita","Ciclo de Gestão","Ciclo + Visita","Outros"],MODS=["Presencial","Online"],STS=["Planejado","Executado","Cancelado"];
       let rows=[];
       let editId=null,sortK="data",sortD=1;
       const fmt=d=>d?d.split("-").reverse().join("/"):"";
@@ -492,7 +498,7 @@
       const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
       const today=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
 
-      /* Status mantido manualmente: somente Planejado ou Cancelado. */
+      /* Planejado vira Executado apenas após a data final, no fuso de São Paulo. */
       function statusEfetivo(status,dataFim){
         const agora=new Date();
         const partes=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(agora);
@@ -596,15 +602,16 @@
       const hor=r=>r.hi+(r.hf?"–"+r.hf:"");
       const dur=r=>{if(!r.hi||!r.hf)return "—";const a=r.hi.split(":").map(Number),b=r.hf.split(":").map(Number),n=b[0]*60+b[1]-a[0]*60-a[1];return n>0?Math.floor(n/60)+"h"+(n%60?String(n%60).padStart(2,"0"):""):"—"};
       function renderTable(){
+        rows.forEach(definirStatusAutomatico);
       const f=fT(),q=$("q").value.toLowerCase().trim();
       const list=rows.filter(r=>match(r,{...f,q:""})&&(!$("floc").value||(r.local||"").toLowerCase().includes($("floc").value.toLowerCase()))&&(!$("fli").value||(r.lider||"").toLowerCase().includes($("fli").value.toLowerCase()))&&(!q||Object.values(r).join(" ").toLowerCase().includes(q)))
         .sort((a,b)=>(a[sortK]>b[sortK]?1:-1)*sortD);
       document.querySelectorAll("th.so").forEach(th=>{const on=th.dataset.s==sortK;th.dataset.d=on?(sortD>0?"▲":"▼"):"↕";th.setAttribute("aria-sort",on?(sortD>0?"ascending":"descending"):"none")});
       $("all").checked=false;$("rc").textContent="("+list.length+(list.length!=rows.length?" de "+rows.length:"")+")";
-      $("tb").innerHTML=list.map(r=>`<tr class="${r.sexe=="Planejado"?"pl":""}"><td><input type="checkbox" class="ck" value="${esc(r.id)}" aria-label="Selecionar registro"></td><td>${esc(r.go)}</td><td>${esc(fmt(r.data))}</td><td>${esc(fmt(r.dataFim||r.data))}</td><td>${wd(r.data)}</td><td>${esc(r.tipo)}</td><td>${esc(r.hi)||"—"}</td><td>${esc(r.hf)||"—"}</td><td>${esc(r.local)}</td><td>${esc(r.lider)}</td><td>${esc(r.agenda)||"-"}</td><td>${esc(r.nivelEstrutura)}</td><td>${esc(r.nmGerencia)}</td><td>${esc(r.nmCelula)}</td><td>${reais(r.valorPassagem)}</td><td>${reais(r.valorHospedagem)}</td><td>${esc(r.mod)}</td><td>${badge(r.sexe)}</td><td><button class="b sm" data-a="v" data-i="${esc(r.id)}">Ver</button> ${canEdit(r)?`<button class="b sm" data-a="e" data-i="${esc(r.id)}">Editar</button>`:""}${canEdit(r)?`<button class="b sm d" data-a="x" data-i="${esc(r.id)}">Excluir</button>`:""} <button class="b sm" data-a="c" data-i="${esc(r.id)}">Duplicar</button> </td></tr>`).join("")||`<tr><td colspan="19" class="empty">Nenhum registro encontrado.<br>Ajuste os filtros ou clique em <b>Novo registro</b> para começar.</td></tr>`}
+      $("tb").innerHTML=list.map(r=>`<tr class="${r.sexe=="Planejado"?"pl":""}"><td><input type="checkbox" class="ck" value="${esc(r.id)}" aria-label="Selecionar registro"></td><td>${esc(r.go)}</td><td>${esc(fmt(r.data))}</td><td>${esc(fmt(r.dataFim||r.data))}</td><td>${wd(r.data)}</td><td>${esc(r.tipo)}</td><td>${esc(r.hi)||"—"}</td><td>${esc(r.hf)||"—"}</td><td>${esc(r.local)}</td><td>${esc(r.agenda)||"-"}</td><td>${esc(r.nivelEstrutura)}</td><td>${esc(r.nmGerencia)}</td><td>${esc(r.nmCelula)}</td><td>${reais(r.valorPassagem)}</td><td>${reais(r.valorHospedagem)}</td><td>${esc(r.mod)}</td><td>${badge(r.sexe)}</td><td><button class="b sm" data-a="v" data-i="${esc(r.id)}">Ver</button> ${canEdit(r)?`<button class="b sm" data-a="e" data-i="${esc(r.id)}">Editar</button>`:""}${canEdit(r)?`<button class="b sm d" data-a="x" data-i="${esc(r.id)}">Excluir</button>`:`<button class="b sm d" disabled title="Somente o responsável pelo cadastro ou Admin pode excluir">Excluir</button>`} <button class="b sm" data-a="c" data-i="${esc(r.id)}">Duplicar</button> </td></tr>`).join("")||`<tr><td colspan="18" class="empty">Nenhum registro encontrado.<br>Ajuste os filtros ou clique em <b>Novo registro</b> para começar.</td></tr>`}
       document.addEventListener("click",e=>{const b=e.target.closest("[data-a]");if(!b)return;const r=rows.find(x=>x.id==b.dataset.i);if(!r)return;
       if(b.dataset.a=="e"){document.querySelector('nav button[data-t="t1"]').click();openForm(r)}
-      if(b.dataset.a=="v"){$("dbody").innerHTML=`<h2>${esc(r.go)} · ${esc(fmt(r.data))}</h2><dl>${[["Tipo",r.tipo],["Data início",fmt(r.data)],["Data fim",fmt(r.dataFim||r.data)],["Horário início",r.hi],["Horário fim",r.hf],["Local",r.local],["Líder",r.lider],["Agenda",r.agenda],["Modalidade",r.mod],["Status",r.sexe],["Observações",r.obs],["Nível",r.nivelEstrutura],["Gerência",r.nmGerencia],["Célula",r.nmCelula],["Passagem",reais(r.valorPassagem)],["Hospedagem",reais(r.valorHospedagem)]].map(x=>`<dt>${x[0]}</dt><dd>${esc(x[1])||"-"}</dd>`).join("")}</dl>`;$("dlg").showModal()}
+      if(b.dataset.a=="v"){$("dbody").innerHTML=`<h2>${esc(r.go)} · ${esc(fmt(r.data))}</h2><dl>${[["Tipo",r.tipo],["Data início",fmt(r.data)],["Data fim",fmt(r.dataFim||r.data)],["Horário início",r.hi],["Horário fim",r.hf],["Local",r.local],["Agenda",r.agenda],["Modalidade",r.mod],["Status",r.sexe],["Observações",r.obs],["Nível",r.nivelEstrutura],["Gerência",r.nmGerencia],["Célula",r.nmCelula],["Passagem",reais(r.valorPassagem)],["Hospedagem",reais(r.valorHospedagem)]].map(x=>`<dt>${x[0]}</dt><dd>${esc(x[1])||"-"}</dd>`).join("")}</dl>`;$("dlg").showModal()}
       if(b.dataset.a=="c"){openForm({...r,id:null});editId=null;toast("Revise e salve a cópia") }
       if(b.dataset.a=="x")excluirAgendas([r.id])});
       async function excluirAgendas(ids){
@@ -679,12 +686,12 @@
       const sem=GOS.filter(x=>!cur.some(r=>r.go==x));if(sem.length)L.push(`Sem agenda no período: ${sem.join(", ")}.`);
       $("ins").innerHTML=L.map(x=>`<li>${esc(x)}</li>`).join("")}
       function renderDet(){const q=$("dsq").value.toLowerCase();
-      $("dtb").innerHTML=cur.filter(r=>!q||Object.values(r).join(" ").toLowerCase().includes(q)).sort((a,b)=>a.data>b.data?1:-1).map(r=>`<tr><td>${esc(r.go)}</td><td>${esc(fmt(r.data))}</td><td>${esc(fmt(r.dataFim||r.data))}</td><td>${esc(r.tipo)}</td><td>${esc(r.hi)||"—"}</td><td>${esc(r.hf)||"—"}</td><td>${esc(r.lider)}</td><td>${esc(r.local)}</td><td>${esc(r.agenda)||"-"}</td><td>${esc(r.nivelEstrutura)}</td><td>${esc(r.nmGerencia)}</td><td>${esc(r.nmCelula)}</td><td>${reais(r.valorPassagem)}</td><td>${reais(r.valorHospedagem)}</td><td>${badge(r.sexe)}</td><td><button class="b sm" data-a="v" data-i="${esc(r.id)}">Ver</button></td></tr>`).join("")||`<tr><td colspan="16" class="empty">Nenhum registro para os filtros atuais.</td></tr>`}
+      $("dtb").innerHTML=cur.filter(r=>!q||Object.values(r).join(" ").toLowerCase().includes(q)).sort((a,b)=>a.data>b.data?1:-1).map(r=>`<tr><td>${esc(r.go)}</td><td>${esc(fmt(r.data))}</td><td>${esc(fmt(r.dataFim||r.data))}</td><td>${esc(r.tipo)}</td><td>${esc(r.hi)||"—"}</td><td>${esc(r.hf)||"—"}</td><td>${esc(r.local)}</td><td>${esc(r.agenda)||"-"}</td><td>${esc(r.nivelEstrutura)}</td><td>${esc(r.nmGerencia)}</td><td>${esc(r.nmCelula)}</td><td>${reais(r.valorPassagem)}</td><td>${reais(r.valorHospedagem)}</td><td>${badge(r.sexe)}</td><td><button class="b sm" data-a="v" data-i="${esc(r.id)}">Ver</button></td></tr>`).join("")||`<tr><td colspan="15" class="empty">Nenhum registro para os filtros atuais.</td></tr>`}
       ["d1","d2","dgo","dtipo","dmod","dst","dq"].forEach(id=>$(id).oninput=renderDash);$("dsq").oninput=renderDet;
       $("dClr").onclick=()=>{["d1","d2","dgo","dtipo","dmod","dst","dq"].forEach(id=>$(id).value="");renderDash()};
 
       /* Excel / Backup */
-      const COLS=[["GO","go"],["Data início","data"],["Data fim","dataFim"],["Tipo","tipo"],["Status de execução","sexe"],["Horário início","hi"],["Horário fim","hf"],["Local","local"],["Líder","lider"],["Agenda","agenda"],["Modalidade","mod"],["Observações","obs"],["Nível","nivelEstrutura"],["Gerência","nmGerencia"],["Célula","nmCelula"],["CD_LOGN_GO","cdLognGo"],["Passagem (R$)","valorPassagem"],["Hospedagem (R$)","valorHospedagem"]];
+      const COLS=[["GO","go"],["Data início","data"],["Data fim","dataFim"],["Tipo","tipo"],["Status de execução","sexe"],["Horário início","hi"],["Horário fim","hf"],["Local","local"],["Agenda","agenda"],["Modalidade","mod"],["Observações","obs"],["Nível","nivelEstrutura"],["Gerência","nmGerencia"],["Célula","nmCelula"],["CD_LOGN_GO","cdLognGo"],["Passagem (R$)","valorPassagem"],["Hospedagem (R$)","valorHospedagem"]];
       function dl(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click()}
       function exportXlsx(list,name){if(!window.XLSX)return toast("Biblioteca Excel indisponível");const ws=XLSX.utils.json_to_sheet(list.map(r=>Object.fromEntries(COLS.map(c=>[c[0],(c[1]==="data"||c[1]==="dataFim")?fmt(r[c[1]]):r[c[1]]]))));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Registros");try{XLSX.writeFile(wb,name)}catch(e){toast("Download indisponível aqui. Use o arquivo hospedado.")}}
       $("bExp").onclick=()=>exportXlsx(rows,"cronograma.xlsx");$("dExp").onclick=()=>exportXlsx(cur,"cronograma_filtrado.xlsx");
