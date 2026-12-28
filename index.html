@@ -473,8 +473,9 @@
       const toDb=r=>({go:r.go,data_inicio:r.data,data_fim:r.dataFim,tipo:r.tipo,status_execucao:statusEfetivo(r.sexe,r.dataFim||r.data),horario_inicio:sqlTime(r.data,r.hi),horario_fim:sqlTime(r.dataFim,r.hf),local:r.local,lider:null,agenda:r.agenda,modalidade:r.mod,observacoes:r.obs,nivel_estrutura:r.nivelEstrutura,nm_gerencia:r.nmGerencia||null,nm_celula:r.nmCelula||null,valor_passagem:r.valorPassagem===''?null:Number(r.valorPassagem),valor_hospedagem:r.valorHospedagem===''?null:Number(r.valorHospedagem)});
       async function refreshShared(){
         if(!currentUser||!ACTIVE_SESSION)return;
+        if(ACTIVE_SESSION.role==='user'&&!ACTIVE_SESSION.go){rows=[];ALL_ROWS=[];renderAll();toast('Seu perfil não possui GO vinculado. Contate o administrador.');return;}
         let q=sb.from('tb_canais_agenda').select('*').order('data_inicio',{ascending:true}).limit(1000);
-        if(ACTIVE_SESSION.role==='user')q=q.eq('usuario_id',currentUser.id);
+        if(ACTIVE_SESSION.role==='user')q=q.eq('go',ACTIVE_SESSION.go);
         const {data,error}=await q;if(error)throw error;
         ALL_ROWS=(data||[]).map(fromDb).map(definirStatusAutomatico);
         // Persistir transições permitidas; a visualização já usa o status efetivo.
@@ -483,7 +484,7 @@
           const {error:statusError}=await sb.from('tb_canais_agenda').update({status_execucao:'Executado'}).eq('id',r.id).eq('status_execucao','Planejado');
           if(statusError)console.warn('Status exibido como Executado; gravação pendente:',statusError.message);
         }
-        rows=ACTIVE_SESSION.role==='user'?ALL_ROWS.filter(r=>r.owner===currentUser.id):[...ALL_ROWS];
+        rows=ACTIVE_SESSION.role==='user'?ALL_ROWS.filter(r=>r.go===ACTIVE_SESSION.go):[...ALL_ROWS];
         fillLists();renderAll();renderCalendarFixed();
         $('cnt').textContent=rows.length+' registros · Sincronizado: '+new Date().toLocaleTimeString('pt-BR');
       }
@@ -549,6 +550,7 @@
         if($("dataFim").value<$("data").value)return toast('A data fim deve ser igual ou posterior à data início');
         if($("dataFim").value===$("data").value&&$("hf").value<=$("hi").value)return toast('O horário fim deve ser posterior ao início');
         const r={};F.forEach(k=>r[k]=$(k).value.trim());
+        if(ACTIVE_SESSION?.role==='user' && r.go!==ACTIVE_SESSION.go)return toast('GO diferente do seu perfil');
         const payload=toDb(r);
         const btn=$("save");btn.disabled=true;$("saveNew").disabled=true;
         try{
@@ -829,7 +831,7 @@
 
     const { data: perfilData, error: perfilError } = await sb
         .from('perfis_usuarios')
-        .select('perfil, nome')
+        .select('perfil, nome, go')
         .eq('usuario_id', user.id)
         .single();
 
@@ -854,7 +856,7 @@
         name: perfilData.nome || name,
         role: perfil,
         email: user.email,
-        go: null
+        go: perfilData.go || null
     });
         try{await refreshShared()}catch(e){reportError(e)}
         if(window.sharedTimer)clearInterval(window.sharedTimer);
