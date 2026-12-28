@@ -182,18 +182,20 @@
             <label>Localidade</label>
             <input id="local" type="text" autocomplete="off" placeholder="Digite a localidade">
           </div>
-          <div><label>Regional ou Estadual *</label><select id="nivelEstrutura"><option value="">Selecione</option><option value="regional">Regional</option><option value="estadual">Estadual</option></select></div>
+          <div><label>Regional ou Estadual</label><select id="nivelEstrutura"><option value="">Selecione</option><option value="regional">Regional</option><option value="estadual">Estadual</option></select></div>
           <input type="hidden" id="nmGerencia"><input type="hidden" id="nmCelula">
             <div>
-              <label>Gerência / Célula *</label>
+              <label>Gerência / Célula</label>
               <select id="lider"><option value="">Selecione GO e estrutura</option></select>
               <small class="field-help">A lista mostra somente gerências regionais ou células estaduais do GO selecionado.</small>
             </div>
+          <div>
+            <label>Nome do liderado (conforme Salesforce)</label>
+            <input id="nomeLiderado" type="text" maxlength="180" autocomplete="off" placeholder="Digite o nome do liderado">
+          </div>
           <div class="s2">
-            <label>Prática avaliada</label>
-            <input id="agenda" list="agendas" autocomplete="off" placeholder="Ex.: AQC, TMJ ou QBR">
-            <datalist id="agendas">
-            </datalist>
+            <label>Prática avaliada (opcional)</label>
+            <select id="agenda"><option value="">Nenhuma prática selecionada</option><option value="Aquecendo Motor">Aquecendo Motor</option><option value="Agendamento Favoritos">Agendamento Favoritos</option><option value="Alinhamento Liderança Bancos">Alinhamento Liderança Bancos</option><option value="Checkpoint">Checkpoint</option><option value="Checkpoint Regional">Checkpoint Regional</option><option value="Tamu Junto">Tamu Junto</option><option value="Papo Direto">Papo Direto</option><option value="Banco de Talentos">Banco de Talentos</option><option value="De Olho na RVM">De Olho na RVM</option><option value="De Olho na Agência">De Olho na Agência</option><option value="Ciclo de Gestão do GN">Ciclo de Gestão do GN</option><option value="Ciclo de Gestão">Ciclo de Gestão</option><option value="Onboarding GN D0 a D90">Onboarding GN D0 a D90</option><option value="Onboarding Estadual D0 a D90">Onboarding Estadual D0 a D90</option><option value="Super Aquecendo">Super Aquecendo</option><option value="GPS">GPS</option><option value="GPS - Guia para Semana">GPS - Guia para Semana</option><option value="Check da Prática">Check da Prática</option><option value="Prática Comercial">Prática Comercial</option></select>
           </div>
           <div>
             <label>Modalidade *</label>
@@ -469,8 +471,8 @@
       const DB={load(){return []},save(){}};
       const sqlTime=(day,time)=>day&&time?`${day}T${time}:00-03:00`:null;
       const clock=v=>v?new Date(v).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}):'';
-      const fromDb=r=>({id:String(r.id),owner:r.usuario_id,go:r.go||'',data:r.data_inicio||'',dataFim:r.data_fim||r.data_inicio||'',tipo:r.tipo||'',sexe:r.status_execucao||'',hi:clock(r.horario_inicio),hf:clock(r.horario_fim),local:r.local||'',lider:r.lider||'',agenda:r.agenda||'',mod:r.modalidade||'',obs:r.observacoes||'',nivelEstrutura:r.nivel_estrutura||'',nmGerencia:r.nm_gerencia||'',nmCelula:r.nm_celula||'',cdLognGo:r.cd_logn_go||'',valorPassagem:r.valor_passagem??'',valorHospedagem:r.valor_hospedagem??'',sdia:''});
-      const toDb=r=>({go:r.go,data_inicio:r.data,data_fim:r.dataFim,tipo:r.tipo,status_execucao:statusEfetivo(r.sexe,r.dataFim||r.data),horario_inicio:sqlTime(r.data,r.hi),horario_fim:sqlTime(r.dataFim,r.hf),local:r.local,lider:null,agenda:r.agenda,modalidade:r.mod,observacoes:r.obs,nivel_estrutura:r.nivelEstrutura,nm_gerencia:r.nmGerencia||null,nm_celula:r.nmCelula||null,valor_passagem:r.valorPassagem===''?null:Number(r.valorPassagem),valor_hospedagem:r.valorHospedagem===''?null:Number(r.valorHospedagem)});
+      const fromDb=r=>({id:String(r.id),owner:r.usuario_id,go:r.go||'',data:r.data_inicio||'',dataFim:r.data_fim||r.data_inicio||'',tipo:r.tipo||'',sexe:r.status_execucao||'',hi:clock(r.horario_inicio),hf:clock(r.horario_fim),local:r.local||'',lider:r.lider||'',nomeLiderado:r.lider||'',agenda:r.agenda||'',mod:r.modalidade||'',obs:r.observacoes||'',nivelEstrutura:r.nivel_estrutura||'',nmGerencia:r.nm_gerencia||'',nmCelula:r.nm_celula||'',cdLognGo:r.cd_logn_go||'',valorPassagem:r.valor_passagem??'',valorHospedagem:r.valor_hospedagem??'',sdia:''});
+      const toDb=r=>({go:r.go,data_inicio:r.data,data_fim:r.dataFim,tipo:r.tipo,status_execucao:statusEfetivo(r.sexe,r.dataFim||r.data),horario_inicio:sqlTime(r.data,r.hi),horario_fim:sqlTime(r.dataFim,r.hf),local:r.local,lider:r.nomeLiderado||null,agenda:r.agenda,modalidade:r.mod,observacoes:r.obs,nivel_estrutura:r.nivelEstrutura,nm_gerencia:r.nmGerencia||null,nm_celula:r.nmCelula||null,valor_passagem:r.valorPassagem===''?null:Number(r.valorPassagem),valor_hospedagem:r.valorHospedagem===''?null:Number(r.valorHospedagem)});
       async function refreshShared(){
         if(!currentUser||!ACTIVE_SESSION)return;
         if(ACTIVE_SESSION.role==='user'&&!ACTIVE_SESSION.go){rows=[];ALL_ROWS=[];renderAll();toast('Seu perfil não possui GO vinculado. Contate o administrador.');return;}
@@ -515,7 +517,7 @@
 
       const badge=s=>`<span class="badge ${esc(s)}">${esc(s)}</span>`;
       function toast(m){const t=$("toast");t.textContent=m;t.classList.add("on");clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove("on"),2200)}
-      function fillLists(){[["agenda","agendas"]].forEach(([k,id])=>{$(id).innerHTML=[...new Set(rows.map(r=>(r[k]||"").trim()).filter(Boolean))].sort().map(v=>`<option value="${esc(v)}">`).join("")})}
+      function fillLists(){ /* Lista fixa de práticas, sem substituição pelos registros. */ }
       function persist(){fillLists();$("cnt").textContent=rows.length+" registros carregados"}
       function opts(el,list,ph){el.innerHTML=(ph!==undefined?`<option value="">${ph}</option>`:"")+list.map(x=>`<option>${x}</option>`).join("")}
       ["go","fgo","dgo"].forEach(id=>opts($(id),GOS,id=="go"?"Selecione":"Todos os GOs"));
@@ -526,8 +528,9 @@
       $("theme").onclick=()=>{const r=document.documentElement,dark=r.dataset.theme?r.dataset.theme=="dark":matchMedia("(prefers-color-scheme:dark)").matches,t=dark?"light":"dark";r.dataset.theme=t;try{localStorage.setItem("cielo_theme",t)}catch(e){}};
 
       /* Formulário */
-      const F=["go","nivelEstrutura","nmGerencia","nmCelula","data","dataFim","tipo","sexe","hi","hf","local","lider","agenda","mod","obs","valorPassagem","valorHospedagem"];
+      const F=["go","nivelEstrutura","nmGerencia","nmCelula","data","dataFim","tipo","sexe","hi","hf","local","lider","nomeLiderado","agenda","mod","obs","valorPassagem","valorHospedagem"];
       function openForm(r){if(r&&!canEdit(r))return toast('Sem permissão para editar');editId=r?r.id:null;$("fTitle").textContent=r?"Editar registro":"Novo registro";F.forEach(k=>{$(k).classList.remove("err");$(k).value=r?r[k]||"":(k==="data"||k==="dataFim"?today:k==="tipo"?"Visita":k==="sexe"?"Planejado":"")});
+      if(r && r.agenda && !Array.from($('agenda').options).some(o=>o.value===r.agenda)){$('agenda').add(new Option(r.agenda+' (registro anterior)',r.agenda));$('agenda').value=r.agenda;}
       configureAccessFields(r);$("dia").value=wd($("data").value);$("oc").textContent=$("obs").value.length+"/500";$("formCard").classList.remove("hid");$("formCard").scrollIntoView({behavior:"smooth"});$("go").focus({preventScroll:true})}
       F.forEach(k=>$(k).addEventListener("input",()=>$(k).classList.remove("err")));
       $("data").oninput=()=>{if(!$("dataFim").value||$("dataFim").value<$("data").value)$("dataFim").value=$("data").value;$("dataFim").min=$("data").value;$("dia").value=wd($("data").value)};
@@ -537,7 +540,7 @@
       $("clear").onclick=()=>openForm();
       async function save(again){
         if(!currentUser)return toast('Faça login antes de salvar');
-        let ok=true,first=null;["go","data","dataFim","hi","hf","lider","mod","nivelEstrutura"].forEach(k=>{
+        let ok=true,first=null;["go","data","dataFim","hi","hf","mod"].forEach(k=>{
           const bad=!$(k).value.trim();$(k).classList.toggle("err",bad);if(bad){ok=false;first=first||$(k)}});
         if(!ok){first.focus();return toast('Preencha os campos obrigatórios (*)')}
         
