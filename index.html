@@ -723,23 +723,30 @@
           const raw=XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{defval:'',raw:true});
           if(!raw.length)throw Error('Planilha vazia');if(raw.length>500)throw Error('Limite de 500 linhas por importação');
           const keys=Object.keys(raw[0]);const col=Object.fromEntries(Object.entries(importAliases).map(([k,aliases])=>[k,keys.find(h=>aliases.some(a=>normalizeHeader(a)===normalizeHeader(h)))]));
-          const required=['go','data','dataFim','tipo','hi','hf','mod'];
+          const required=['go','data'];
           const missing=required.filter(k=>!col[k]);if(missing.length)throw Error('Colunas obrigatórias ausentes: '+missing.join(', '));
           const existing=new Set(rows.map(importKey)),seen=new Set();const ready=[],errors=[];
           raw.forEach((source,i)=>{
             const r=Object.fromEntries(Object.keys(importAliases).map(k=>[k,col[k]?source[col[k]]:'']));
             r.go=String(r.go||'').trim();r.data=importDate(r.data);r.dataFim=importDate(r.dataFim);r.hi=importTime(r.hi);r.hf=importTime(r.hf);
             for(const k of ['tipo','sexe','local','nomeLiderado','agenda','mod','obs','nivelEstrutura','nmGerencia','nmCelula'])r[k]=String(r[k]??'').trim();
-            r.sexe=r.sexe||'Planejado';r.valorPassagem=importMoney(r.valorPassagem);r.valorHospedagem=importMoney(r.valorHospedagem);
+            r.sexe=r.sexe||'';r.tipo=r.tipo||'Outros';r.dataFim=r.dataFim||r.data;r.valorPassagem=importMoney(r.valorPassagem);r.valorHospedagem=importMoney(r.valorHospedagem);
             const dt=d=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&!Number.isNaN(Date.parse(d+'T12:00:00'));
-            const invalid=!GOS.includes(r.go)||!dt(r.data)||!dt(r.dataFim)||r.dataFim<r.data||!r.hi||!r.hf||(r.data===r.dataFim&&r.hf<=r.hi)||!TIPOS.includes(r.tipo)||!MODS.includes(r.mod)||!['Planejado','Cancelado','Executado'].includes(r.sexe)||!Number.isFinite(Number(r.valorPassagem))||!Number.isFinite(Number(r.valorHospedagem))||(ACTIVE_SESSION.role==='user'&&r.go!==ACTIVE_SESSION.go);
+            const issues=[];
+            if(!GOS.includes(r.go))issues.push('GO não reconhecido');
+            if(!dt(r.data))issues.push('data início inválida');
+            if(!dt(r.dataFim)||r.dataFim<r.data)issues.push('data fim inválida');
+            if(r.hi && r.hf && r.data===r.dataFim && r.hf<=r.hi)issues.push('horário final anterior ao inicial');
+            if(r.sexe && !['Planejado','Cancelado','Executado'].includes(r.sexe))issues.push('status inválido');
+            if(!Number.isFinite(Number(r.valorPassagem))||!Number.isFinite(Number(r.valorHospedagem)))issues.push('despesa inválida');
+            if(ACTIVE_SESSION.role==='user' && r.go!==ACTIVE_SESSION.go)issues.push('GO não autorizado para este usuário');
             const key=importKey(r);
-            if(invalid)errors.push(i+2);else if(existing.has(key)||seen.has(key))errors.push(i+2);else{seen.add(key);ready.push(r)}
+            if(existing.has(key)||seen.has(key))issues.push('possível duplicidade');if(issues.length)errors.push('Linha '+(i+2)+': '+issues.join(', '));else{seen.add(key);ready.push(r)}
           });
-          if(errors.length)throw Error('Linhas inválidas ou duplicadas: '+errors.slice(0,20).join(', ')+(errors.length>20?'...':''));
+          if(errors.length){const msg=errors.slice(0,25).join('\n')+(errors.length>25?'\n...':'');if(!ready.length)throw Error('Nenhuma linha apta.\n'+msg);if(!confirm(ready.length+' linhas aptas e '+errors.length+' rejeitadas.\n'+msg+'\n\nImportar somente as aptas?'))return;}
           if(!ready.length)throw Error('Nenhuma linha válida');
           if(!confirm(`Importar ${ready.length} agenda(s) para o Supabase? Elas serão atribuídas à sua conta e poderão ser editadas somente por você ou Admin.`))return;
-          let done=0;for(const r of ready){const {error}=await sb.from('tb_canais_agenda').insert({...toDb(r),usuario_id:currentUser.id});if(error)throw Error(`${done} gravadas; falha na linha ${done+2}: ${error.message}`);done++;}
+          let done=0;for(const r of ready){const payload=toDb(r);payload.status_execucao=r.sexe||null;payload.horario_inicio=sqlTime(r.data,r.hi);payload.horario_fim=sqlTime(r.dataFim,r.hf);payload.modalidade=r.mod||null;payload.tipo=r.tipo;const {error}=await sb.from('tb_canais_agenda').insert({...payload,usuario_id:currentUser.id});if(error)throw Error(`${done} gravadas; falha na linha ${done+2}: ${error.message}`);done++;}
           await refreshShared();toast(`${done} agendas importadas com sucesso`);
         }catch(err){console.error(err);alert('Importação não concluída: '+err.message+'\nNenhuma linha inválida é enviada. Se houve gravação parcial, confira os registros antes de tentar novamente.');}
         finally{button.disabled=false;e.target.value='';}
