@@ -213,7 +213,7 @@
             <div><label>Valor da hospedagem (R$)</label><input id="valorHospedagem" type="number" min="0" max="999999999" step="0.01" inputmode="decimal" placeholder="0,00"></div>
           </div></fieldset>
       <fieldset>
-        <legend>4. Observações</legend>
+        <legend>3. Observações</legend>
         <label>Observações</label>
         <textarea id="obs" rows="3" maxlength="500">
         </textarea>
@@ -700,7 +700,50 @@
       function dl(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click()}
       function exportXlsx(list,name){if(!window.XLSX)return toast("Biblioteca Excel indisponível");const ws=XLSX.utils.json_to_sheet(list.map(r=>Object.fromEntries(COLS.map(c=>[c[0],(c[1]==="data"||c[1]==="dataFim")?fmt(r[c[1]]):r[c[1]]]))));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Registros");try{XLSX.writeFile(wb,name)}catch(e){toast("Download indisponível aqui. Use o arquivo hospedado.")}}
       $("bExp").onclick=()=>exportXlsx(rows,"cronograma.xlsx");$("dExp").onclick=()=>exportXlsx(cur,"cronograma_filtrado.xlsx");
-      $("bImp").onclick=()=>toast('Importação desativada: use o cadastro para gravar na base compartilhada');
+      // Importação autenticada com pré-validação. Nunca modifica registros existentes.
+      const importAliases={go:['GO'],data:['Data início','data_inicio','data'],dataFim:['Data fim','data_fim'],tipo:['Tipo','Tipo de registro'],sexe:['Status de execução','status_execucao','Status'],hi:['Horário início','horario_inicio'],hf:['Horário fim','horario_fim'],local:['Local','Localidade'],nomeLiderado:['Líder','Nome do liderado','lider'],agenda:['Agenda','Prática','Prática avaliada'],mod:['Modalidade'],obs:['Observações','observacoes'],nivelEstrutura:['Nível','Estrutura','nivel_estrutura'],nmGerencia:['Gerência','nm_gerencia'],nmCelula:['Célula','nm_celula'],valorPassagem:['Passagem (R$)','valor_passagem'],valorHospedagem:['Hospedagem (R$)','valor_hospedagem']};
+      const normalizeHeader=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+      function importDate(x){
+        if(typeof x==='number'){const d=XLSX.SSF.parse_date_code(x);return d?`${d.y}-${String(d.m).padStart(2,'0')}-${String(d.d).padStart(2,'0')}`:'';}
+        const v=String(x??'').trim();let m=v.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);if(m)return `${m[3]}-${m[2]}-${m[1]}`;
+        return /^\d{4}-\d{2}-\d{2}$/.test(v)?v:'';
+      }
+      function importTime(x){if(typeof x==='number'&&x>=0&&x<1){const n=Math.round(x*1440)%1440;return `${String(Math.floor(n/60)).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`;}
+        const v=String(x??'').trim(),m=v.match(/^(\d{1,2}):(\d{2})/);return m&&+m[1]<24&&+m[2]<60?`${m[1].padStart(2,'0')}:${m[2]}`:'';}
+      function importMoney(x){if(x===null||x===undefined||x==='')return '';if(typeof x==='number')return x>=0&&Number.isFinite(x)?x:NaN;
+        const v=String(x).replace(/R\$/g,'').replace(/\s/g,'');const n=Number(v.includes(',')?v.replace(/\./g,'').replace(',','.'):v);return n>=0&&Number.isFinite(n)?n:NaN;}
+      const importKey=r=>[r.go,r.data,r.dataFim,r.hi,r.hf,r.tipo,r.nomeLiderado,r.agenda].map(x=>String(x||'').trim().toUpperCase()).join('|');
+      $('bImp').onclick=()=>{if(!currentUser)return toast('Faça login antes de importar');$('fx').value='';$('fx').click()};
+      $('fx').addEventListener('change',async e=>{
+        const file=e.target.files?.[0];if(!file)return;
+        if(!window.XLSX)return toast('Biblioteca Excel indisponível');
+        const button=$('bImp');button.disabled=true;
+        try{
+          const book=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:false});
+          const raw=XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{defval:'',raw:true});
+          if(!raw.length)throw Error('Planilha vazia');if(raw.length>500)throw Error('Limite de 500 linhas por importação');
+          const keys=Object.keys(raw[0]);const col=Object.fromEntries(Object.entries(importAliases).map(([k,aliases])=>[k,keys.find(h=>aliases.some(a=>normalizeHeader(a)===normalizeHeader(h)))]));
+          const required=['go','data','dataFim','tipo','hi','hf','mod'];
+          const missing=required.filter(k=>!col[k]);if(missing.length)throw Error('Colunas obrigatórias ausentes: '+missing.join(', '));
+          const existing=new Set(rows.map(importKey)),seen=new Set();const ready=[],errors=[];
+          raw.forEach((source,i)=>{
+            const r=Object.fromEntries(Object.keys(importAliases).map(k=>[k,col[k]?source[col[k]]:'']));
+            r.go=String(r.go||'').trim();r.data=importDate(r.data);r.dataFim=importDate(r.dataFim);r.hi=importTime(r.hi);r.hf=importTime(r.hf);
+            for(const k of ['tipo','sexe','local','nomeLiderado','agenda','mod','obs','nivelEstrutura','nmGerencia','nmCelula'])r[k]=String(r[k]??'').trim();
+            r.sexe=r.sexe||'Planejado';r.valorPassagem=importMoney(r.valorPassagem);r.valorHospedagem=importMoney(r.valorHospedagem);
+            const dt=d=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&!Number.isNaN(Date.parse(d+'T12:00:00'));
+            const invalid=!GOS.includes(r.go)||!dt(r.data)||!dt(r.dataFim)||r.dataFim<r.data||!r.hi||!r.hf||(r.data===r.dataFim&&r.hf<=r.hi)||!TIPOS.includes(r.tipo)||!MODS.includes(r.mod)||!['Planejado','Cancelado','Executado'].includes(r.sexe)||!Number.isFinite(Number(r.valorPassagem))||!Number.isFinite(Number(r.valorHospedagem))||(ACTIVE_SESSION.role==='user'&&r.go!==ACTIVE_SESSION.go);
+            const key=importKey(r);
+            if(invalid)errors.push(i+2);else if(existing.has(key)||seen.has(key))errors.push(i+2);else{seen.add(key);ready.push(r)}
+          });
+          if(errors.length)throw Error('Linhas inválidas ou duplicadas: '+errors.slice(0,20).join(', ')+(errors.length>20?'...':''));
+          if(!ready.length)throw Error('Nenhuma linha válida');
+          if(!confirm(`Importar ${ready.length} agenda(s) para o Supabase? Elas serão atribuídas à sua conta e poderão ser editadas somente por você ou Admin.`))return;
+          let done=0;for(const r of ready){const {error}=await sb.from('tb_canais_agenda').insert({...toDb(r),usuario_id:currentUser.id});if(error)throw Error(`${done} gravadas; falha na linha ${done+2}: ${error.message}`);done++;}
+          await refreshShared();toast(`${done} agendas importadas com sucesso`);
+        }catch(err){console.error(err);alert('Importação não concluída: '+err.message+'\nNenhuma linha inválida é enviada. Se houve gravação parcial, confira os registros antes de tentar novamente.');}
+        finally{button.disabled=false;e.target.value='';}
+      });
       $("bBak").onclick=()=>dl(new Blob([JSON.stringify(rows)],{type:'application/json'}),'backup_cronograma.json');
       $("bRes").onclick=()=>toast('Restauração em lote desativada para proteger a base compartilhada');
       $("bDemo").onclick=()=>toast('Não há registros demonstrativos no banco');
