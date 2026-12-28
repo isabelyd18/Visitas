@@ -481,9 +481,9 @@
         const {data,error}=await q;if(error)throw error;
         ALL_ROWS=(data||[]).map(fromDb).map(definirStatusAutomatico);
         // Persistir transições permitidas; a visualização já usa o status efetivo.
-        const vencidos=(data||[]).filter(r=>r.status_execucao==='Planejado' && statusEfetivo('Planejado',r.data_fim||r.data_inicio)==='Executado' && (r.usuario_id===currentUser.id || ACTIVE_SESSION.role==='admin'));
+        const vencidos=(data||[]).filter(r=>(!r.status_execucao||r.status_execucao==='Planejado') && statusEfetivo(r.status_execucao,r.data_fim||r.data_inicio)==='Executado' && (r.usuario_id===currentUser.id || ACTIVE_SESSION.role==='admin'));
         for(const r of vencidos){
-          const {error:statusError}=await sb.from('tb_canais_agenda').update({status_execucao:'Executado'}).eq('id',r.id).eq('status_execucao','Planejado');
+          const {error:statusError}=await sb.from('tb_canais_agenda').update({status_execucao:'Executado'}).eq('id',r.id).or('status_execucao.is.null,status_execucao.eq.Planejado,status_execucao.eq.');
           if(statusError)console.warn('Status exibido como Executado; gravação pendente:',statusError.message);
         }
         rows=ACTIVE_SESSION.role==='user'?ALL_ROWS.filter(r=>r.go===ACTIVE_SESSION.go):[...ALL_ROWS];
@@ -507,7 +507,9 @@
         const partes=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(agora);
         const campo=t=>partes.find(p=>p.type===t)?.value||'';
         const hojeSP=campo('year')+'-'+campo('month')+'-'+campo('day');
-        return status==='Planejado' && dataFim && dataFim<hojeSP ? 'Executado' : status;
+        if(status==='Cancelado'||status==='Executado')return status;
+        if(status==='Planejado'||!String(status??'').trim())return dataFim && dataFim<hojeSP?'Executado':'Planejado';
+        return status;
       }
       function definirStatusAutomatico(registro){
         registro.sexe=statusEfetivo(registro.sexe,registro.dataFim||registro.data);
@@ -746,7 +748,7 @@
           if(errors.length){const msg=errors.slice(0,25).join('\n')+(errors.length>25?'\n...':'');if(!ready.length)throw Error('Nenhuma linha apta.\n'+msg);if(!confirm(ready.length+' linhas aptas e '+errors.length+' rejeitadas.\n'+msg+'\n\nImportar somente as aptas?'))return;}
           if(!ready.length)throw Error('Nenhuma linha válida');
           if(!confirm(`Importar ${ready.length} agenda(s) para o Supabase? Elas serão atribuídas à sua conta e poderão ser editadas somente por você ou Admin.`))return;
-          let done=0;for(const r of ready){const payload=toDb(r);payload.status_execucao=r.sexe||null;payload.horario_inicio=sqlTime(r.data,r.hi);payload.horario_fim=sqlTime(r.dataFim,r.hf);payload.modalidade=r.mod||null;payload.tipo=r.tipo;const {error}=await sb.from('tb_canais_agenda').insert({...payload,usuario_id:currentUser.id});if(error)throw Error(`${done} gravadas; falha na linha ${done+2}: ${error.message}`);done++;}
+          let done=0;for(const r of ready){const payload=toDb(r);payload.status_execucao=statusEfetivo(r.sexe,r.dataFim||r.data);payload.horario_inicio=sqlTime(r.data,r.hi);payload.horario_fim=sqlTime(r.dataFim,r.hf);payload.modalidade=r.mod||null;payload.tipo=r.tipo;const {error}=await sb.from('tb_canais_agenda').insert({...payload,usuario_id:currentUser.id});if(error)throw Error(`${done} gravadas; falha na linha ${done+2}: ${error.message}`);done++;}
           await refreshShared();toast(`${done} agendas importadas com sucesso`);
         }catch(err){console.error(err);alert('Importação não concluída: '+err.message+'\nNenhuma linha inválida é enviada. Se houve gravação parcial, confira os registros antes de tentar novamente.');}
         finally{button.disabled=false;e.target.value='';}
